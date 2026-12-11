@@ -34,7 +34,7 @@ if [ -z "${PLAINOPS_VERSION:-}" ]; then
   : "${K3S_VERSION_DEFAULT:=v1.36.4+k3s1}"
 fi
 # the release this script belongs to; a rebuild installs only a bundle of that version (check_bundle_version)
-INSTALLER_VERSION=0.0.31 # x-release-please-version
+INSTALLER_VERSION=0.0.32 # x-release-please-version
 PLAINOPS_VERSION="${PLAINOPS_VERSION:-$INSTALLER_VERSION}"
 
 # Cloudflare's published proxy ranges (https://www.cloudflare.com/ips/), refreshed with each plainops release.
@@ -684,20 +684,45 @@ WATCHDOG
 }
 
 # Keeps a copy of this script on the node. --rollback is the way back when the dashboard cannot be trusted,
-# and a way back that first has to be downloaded is not one. A piped run (curl | bash) has no file to copy.
+# and a way back that first has to be downloaded is not one. A piped run (curl | bash) has no file to copy, so it
+# fetches the installer of the version it installs instead.
 install_self() {
   local src=${BASH_SOURCE[0]:-} dest=/usr/local/bin/plainops-install.sh
   if [ -f "$src" ] && [ "$src" -ef "$dest" ]; then
     : # the kept copy is what is running (a repair re-run); install(1) refuses to copy a file onto itself
   elif [ -f "$src" ]; then
     install -m 0755 "$src" "$dest"
+  elif keep_installer "$dest"; then
+    log "kept the installer of $PLAINOPS_VERSION as $dest (checksum from the $PLAINOPS_CHANNEL manifest)"
   else
     warn "installed from a pipe, so $dest was not written; keep install.sh on the node for --rollback"
   fi
 }
 
+# keep_installer DEST: the installer of $PLAINOPS_VERSION, written to DEST only when the channel manifest names that
+# version and the file matches the checksum the manifest gives for it. Without this every piped upgrade left the copy
+# of the release before behind, and an old installer run against a newer platform can move the chart back (lab,
+# 2026-12-11). Code from the network that nothing vouched for is not something to keep for root to run.
+keep_installer() {
+  local dest=$1 manifest sha url tmp
+  manifest=$(curl -fsSL --max-time 10 "$PLAINOPS_VERSIONS_URL/channels/$PLAINOPS_CHANNEL.env" 2>/dev/null) || return 1
+  [ "$(printf '%s\n' "$manifest" | sed -n 's/^PLAINOPS_VERSION=\([0-9][0-9a-zA-Z.+-]*\)$/\1/p' | head -1)" = "$PLAINOPS_VERSION" ] || return 1
+  sha=$(printf '%s\n' "$manifest" | sed -n 's/^PLAINOPS_INSTALL_SHA256=\([0-9a-f]\{64\}\)$/\1/p' | head -1)
+  [ -n "$sha" ] || return 1
+  tmp=$(mktemp) || return 1
+  # get.plainops.dev serves the newest release's installer; the release asset is the same file, should a newer
+  # release land between reading the manifest and fetching it
+  for url in "$PLAINOPS_VERSIONS_URL/install.sh" "https://github.com/plainops/plainops/releases/download/v$PLAINOPS_VERSION/install.sh"; do
+    if curl -fsSL --max-time 60 "$url" -o "$tmp" 2>/dev/null && [ "$(sha256sum "$tmp" | cut -d' ' -f1)" = "$sha" ] \
+      && install -m 0755 "$tmp" "$dest"; then
+      rm -f "$tmp"; return 0
+    fi
+  done
+  rm -f "$tmp"; return 1
+}
+
 # Waits for the helm job that the given epoch second's chart write started, then for the operator to be up.
-# k3s recreates the job whenever the HelmChart changes, so a job older than the write is the previous one.
+# k3s recreates the job whenever the HelmChart's spec changes, so a job older than the write is the previous one.
 wait_for_chart() {
   local written=$1 i=0 created
   until created=$(k3s kubectl -n kube-system get job helm-install-plainops -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null) \
@@ -707,6 +732,21 @@ wait_for_chart() {
     i=$((i+1)); [ $i -lt 120 ] || die "platform did not come up within 10 minutes; see: k3s kubectl -n kube-system logs job/helm-install-plainops"
     sleep 5
   done
+}
+
+chart_generation() { k3s kubectl -n kube-system get helmchart plainops -o jsonpath='{.metadata.generation}' 2>/dev/null || true; }
+
+# chart_job_since GENERATION WRITTEN_AT -> what wait_for_chart waits for after the manifest was written: a job newer
+# than WRITTEN_AT, or 0 for the job that is there. GENERATION is the HelmChart's from before the write.
+#
+# A changed file is not a changed HelmChart. k3s applies the file once its sha256 differs from the one on the Addon,
+# and helm-controller starts a job only when the hash it takes over the chart's spec changes (k3s pkg/deploy,
+# helm-controller getJobAndRelatedResources). After an upgrade from the dashboard the file still names the old
+# version and the HelmChart the new one, so writing the new one changes the file and nothing else; waiting for a job
+# then ran the full ten minutes and called a healthy platform broken (lab, 2026-12-05 and 2026-12-11). Only the spec
+# moves the generation, so an unchanged one, read once k3s has applied the file, means no job is coming.
+chart_job_since() {
+  if [ -n "$1" ] && wait_manifest_applied && [ "$(chart_generation)" = "$1" ]; then echo 0; else echo "$2"; fi
 }
 
 # A failed Helm release blocks every later upgrade and rollback: the HelmChart carries failurePolicy abort, so
@@ -845,8 +885,7 @@ install_platform() {
 
   case "${EXISTING:-0}" in 1|resume) recover_failed_release ;; esac
   log "writing HelmChart CR (plainops $PLAINOPS_VERSION) to $MANIFESTS_DIR"
-  local written_at before=""; written_at=$(date -u +%s)
-  [ -f "$MANIFESTS_DIR/plainops.yaml" ] && before=$(cat "$MANIFESTS_DIR/plainops.yaml")
+  local written_at generation; generation=$(chart_generation); written_at=$(date -u +%s)
   cat > "$MANIFESTS_DIR/plainops.yaml" <<EOF
 apiVersion: helm.cattle.io/v1
 kind: HelmChart
@@ -876,13 +915,9 @@ ${proxy_values}
 ${backup_values}
 ${longhorn_values}
 EOF
-  # k3s applies a manifest only when its content changes, and helm-controller starts a job only for a changed
-  # HelmChart. A repair run that writes the same chart again starts nothing, and waiting for a job newer than the
-  # write ran the full ten minutes and then called a healthy platform broken (lab, 2026-12-05). The job that is
-  # there is the one for this chart.
-  [ "$before" = "$(cat "$MANIFESTS_DIR/plainops.yaml")" ] && written_at=0
+  # an unchanged file (a repair run) is covered as well: k3s has applied it already, and the generation stays
   log "waiting for the platform chart to install (Traefik, cert-manager, operator)"
-  wait_for_chart "$written_at"
+  wait_for_chart "$(chart_job_since "$generation" "$written_at")"
 
   # The second pass, on a cluster that had no cert-manager a moment ago. The CRD existing is not enough: the objects
   # the plugin renders are Certificates, and admitting one goes through cert-manager's validating webhook. Until that
@@ -1084,13 +1119,14 @@ uninstall() {
 # k3s applies a changed manifest when it next looks at the directory, seconds later, and the HelmChart then takes
 # the version the file names. An upgrade from the dashboard in between was put back to the old version by that apply
 # (seen in the upgrade acceptance test, 2026-12-08). k3s records the file's sha256 on its Addon once applied; until
-# that matches, this does not return. Bounded: a k3s that never applies it is no reason to fail the node.
+# that matches, this does not return. Bounded, and non-zero then; a k3s that never applies it is no reason to fail
+# the node.
 wait_manifest_applied() {
   local want waited=0
   want=$(sha256sum "$MANIFESTS_DIR/plainops.yaml" | cut -d' ' -f1)
   until [ "$(k3s kubectl -n kube-system get addon plainops -o jsonpath='{.spec.checksum}' 2>/dev/null)" = "$want" ]; do
     waited=$((waited + 2))
-    [ "$waited" -ge 90 ] && { warn "k3s has not applied $MANIFESTS_DIR/plainops.yaml within 90s"; return 0; }
+    [ "$waited" -ge 90 ] && { warn "k3s has not applied $MANIFESTS_DIR/plainops.yaml within 90s"; return 1; }
     sleep 2
   done
 }
@@ -1119,7 +1155,7 @@ node_only() {
   chart=$(k3s kubectl -n kube-system get helmchart plainops -o jsonpath='{.spec.version}' 2>/dev/null || true)
   if [ -n "$chart" ] && [ -f "$MANIFESTS_DIR/plainops.yaml" ]; then
     sed -i "s/^  version: .*/  version: \"$chart\"/" "$MANIFESTS_DIR/plainops.yaml"
-    wait_manifest_applied
+    wait_manifest_applied || true
   fi
 
   local rendered="$ETC_DIR/config.yaml.rendered"
