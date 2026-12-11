@@ -1,0 +1,33 @@
+{
+  "channels": {
+    "stable": {
+      "version": "0.0.31",
+      "chart": {
+        "ref": "oci://ghcr.io/plainops/charts/plainops",
+        "version": "0.0.31"
+      },
+      "images": {
+        "operator": "ghcr.io/plainops/operator:0.0.31",
+        "api": "ghcr.io/plainops/api:0.0.31"
+      },
+      "k3s": {
+        "version": "v1.36.4+k3s1",
+        "supportedMinors": [
+          "1.35",
+          "1.36"
+        ]
+      },
+      "components": {
+        "traefik": "41.6.0",
+        "cert-manager": "v1.21.2",
+        "cloudnative-pg": "0.29.0"
+      },
+      "minFromVersion": "0.0.1",
+      "install": {
+        "url": "https://github.com/plainops/plainops/releases/download/v0.0.31/install.sh",
+        "sha256": "6a3277c63ed604e8188e534f7ec7dc02236b1fce467f73be8f93afa2306db492"
+      },
+      "releasedAt": "2026-12-10T07:38:21Z"
+    }
+  }
+}
