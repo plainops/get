@@ -34,7 +34,7 @@ if [ -z "${PLAINOPS_VERSION:-}" ]; then
   : "${K3S_VERSION_DEFAULT:=v1.36.4+k3s1}"
 fi
 # the release this script belongs to; a rebuild installs only a bundle of that version (check_bundle_version)
-INSTALLER_VERSION=0.0.33 # x-release-please-version
+INSTALLER_VERSION=0.0.34 # x-release-please-version
 PLAINOPS_VERSION="${PLAINOPS_VERSION:-$INSTALLER_VERSION}"
 
 # Cloudflare's published proxy ranges (https://www.cloudflare.com/ips/), refreshed with each plainops release.
