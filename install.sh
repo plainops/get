@@ -12,6 +12,13 @@
 # datastore-sqlite-vs-etcd (etcd), flannel-backend (wireguard-native), cluster-cidrs-and-dualstack,
 # reinstall-uninstall, host-data-layout, platform-upgrade-mechanism (HelmChart CR), first-user-bootstrap,
 # restore-dr-flow.
+
+# Piped into sh, this runs under dash on Debian and Ubuntu, and the first bash-only line fails with a message that
+# names neither bash nor the fix. Read line by line from the pipe, this check runs before any such line.
+if [ -z "${BASH_VERSION:-}" ]; then
+  echo "plainops: this installer needs bash. Run it as: curl -fsSL https://get.plainops.dev | bash" >&2
+  exit 1
+fi
 set -euo pipefail
 
 # The PLAINOPS_* variables the caller set, before the manifest and the defaults below fill in the rest. A rebuild
@@ -34,7 +41,7 @@ if [ -z "${PLAINOPS_VERSION:-}" ]; then
   : "${K3S_VERSION_DEFAULT:=v1.36.4+k3s1}"
 fi
 # the release this script belongs to; a rebuild installs only a bundle of that version (check_bundle_version)
-INSTALLER_VERSION=0.0.34 # x-release-please-version
+INSTALLER_VERSION=0.0.35 # x-release-please-version
 PLAINOPS_VERSION="${PLAINOPS_VERSION:-$INSTALLER_VERSION}"
 
 # Cloudflare's published proxy ranges (https://www.cloudflare.com/ips/), refreshed with each plainops release.
