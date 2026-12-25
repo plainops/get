@@ -1,14 +1,14 @@
 {
   "channels": {
     "stable": {
-      "version": "0.0.36",
+      "version": "0.0.37",
       "chart": {
         "ref": "oci://ghcr.io/plainops/charts/plainops",
-        "version": "0.0.36"
+        "version": "0.0.37"
       },
       "images": {
-        "operator": "ghcr.io/plainops/operator:0.0.36",
-        "api": "ghcr.io/plainops/api:0.0.36"
+        "operator": "ghcr.io/plainops/operator:0.0.37",
+        "api": "ghcr.io/plainops/api:0.0.37"
       },
       "k3s": {
         "version": "v1.36.4+k3s1",
@@ -24,10 +24,10 @@
       },
       "minFromVersion": "0.0.1",
       "install": {
-        "url": "https://github.com/plainops/plainops/releases/download/v0.0.36/install.sh",
-        "sha256": "503fcc18f4fd0ff0286bf22bc54d3e6549227865f09070099e4334afc0cfa08b"
+        "url": "https://github.com/plainops/plainops/releases/download/v0.0.37/install.sh",
+        "sha256": "d1b0b6d51afdf01541917439b3965fca1360819dc6da02750e7f6d4833735636"
       },
-      "releasedAt": "2026-12-23T17:28:02Z"
+      "releasedAt": "2026-12-25T22:24:43Z"
     }
   }
 }
